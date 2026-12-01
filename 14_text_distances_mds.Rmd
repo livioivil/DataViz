@@ -1,0 +1,661 @@
+---
+title: "Mapping Documents: Distances and MDS"
+author: "Livio Finos, University of Padova"
+subtitle: "A Course on Data Visualization"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    theme: readable
+    fig_caption: true
+    self_contained: true
+    df_print: paged
+    mathjax: null
+    pandoc_args: ["--mathml"]
+  pdf_document:
+    keep_tex: true
+    fig_crop: false
+    toc: true
+    toc_depth: 3
+geometry: margin=2cm
+fontsize: 10pt
+papersize: a4
+header-includes:
+  - \usepackage{float}
+lang: en
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = TRUE,
+  fig.width = 8, fig.height = 5, fig.align = "center",
+  dpi = 120, comment = "#>", out.width = "100%",
+  fig.pos = "H"
+)
+options(width = 74)
+blue <- "#0072B2"
+orange <- "#D55E00"
+green <- "#009E73"
+purple <- "#CC79A7"
+```
+
+
+# The question we will investigate
+
+**Main question:** When two documents are close on a map, what exactly is similar?
+
+Unit 13 defined rows, tokens and weights. We now choose a geometry and ask how
+faithfully a two-dimensional map represents it. The guided BBC examples and
+the SMS activities use separate vocabularies, but the same analytical questions.
+Do not combine their matrices or compare their coordinate values directly.
+
+## Learning goals
+
+- Explain why raw counts confound lexical profile with document length.
+- Construct proportional, TF-IDF chord and Hellinger distances.
+- Distinguish cosine dissimilarity from a Euclidean distance for classical MDS.
+- Assess maps with eigenvalues, distance reproduction and original-text readings.
+- Explain what retaining more MDS dimensions changes, and adapt a two-dimensional
+  analysis to compare reconstructions in several dimensions.
+
+## What you need
+
+**Prerequisites:** Unit 13; Euclidean distance and classical MDS from Unit 11;
+matrix products and spectral decomposition.
+
+**Packages:** `ggplot2`, `knitr`, `rmarkdown`. Use the same local corpora and
+`data/text_helpers.R`. No additional modelling package is required.
+Keep a fresh script `14_my_document_maps.R` and the decision log from Unit 13.
+The core comparisons are descriptive; no tests or confidence intervals are required.
+
+# Data and context
+
+One map point is one **whole document**. Read category labels as metadata,
+never as input features. The BBC sample has 250 articles, 50 per topic. The
+SMS sample has 240 messages, 120 per label; it is deliberately balanced.
+The baseline vocabulary filter leaves ten SMS empty. The same remaining
+230 SMS and 422 terms must enter all baseline distance comparisons.
+
+```{r local-data}
+library(ggplot2)
+theme_set(theme_minimal(base_size = 12))
+source("data/text_helpers.R")
+bbc <- load_text_docs("data/bbc_articles_250.csv")
+sms <- load_text_docs("data/sms_messages_240.csv")
+```
+
+
+```{r prepare-profiles}
+demo <- prepare_text(bbc, min_df = 2)
+lab <- prepare_text(sms, min_df = 2)
+R_bbc <- demo$representation
+R_sms <- lab$representation
+data.frame(corpus = c("BBC", "SMS"),
+           retained = c(nrow(demo$docs), nrow(lab$docs)),
+           terms = c(ncol(R_bbc$C), ncol(R_sms$C)),
+           excluded = c(length(demo$removed), length(lab$removed)))
+lab$removed
+```
+
+
+The helper stops if normalisation would be undefined. Empty texts are not
+replaced by a uniform profile. After exclusions, TF and IDF are computed on
+the retained corpus; the original texts remain available for checking context.
+
+# Experiment first: double a document
+
+Imagine repeating the same article twice. Its length and all counts double,
+but its relative lexical composition does not change. We hold the vocabulary
+and the corpus IDF fixed in this experiment; we do not add a new document to
+the corpus or refit IDF.
+
+```{r doubling}
+x <- R_bbc$C[1, ]
+twice <- 2 * x
+data.frame(
+  comparison = c("Raw-count Euclidean", "Proportion Euclidean"),
+  distance = c(sqrt(sum((x-twice)^2)),
+               sqrt(sum((x/sum(x)-twice/sum(twice))^2)))
+)
+```
+
+
+**Interpretation.** The first distance detects size even when the proportions
+are unchanged. Length normalisation removes this purely multiplicative effect;
+it does not make a ten-word profile as stable as a thousand-word profile.
+
+## Activity B1: Repeat a message without changing its profile
+
+**Your dataset: SMS. Question:** Which representations are invariant to doubling the counts of one SMS?
+
+Before running R, write a prediction and discuss it with a partner. Then:
+
+1. Choose a retained message with at least three terms and record its ID.
+2. Compare its count and proportional profiles with their doubled versions.
+3. Holding IDF fixed, compare the two TF-IDF vectors, their unit-norm versions
+   and Hellinger vectors. Return the five distances and explain the result.
+
+
+```{r activity-b1, eval=FALSE}
+C <- R_sms$C
+i <- which(rowSums(C > 0) >= 3)[1]
+x <- C[i, ]
+# Create 2*x and compare representations with fixed vocabulary and IDF.
+```
+
+**Record and compare:** save the requested output, explain what it shows in
+two or three sentences, and compare your prediction with a neighbouring group.
+Agree on one limitation. Rotate who writes the code and who checks the result.
+
+
+# Four defensible comparisons, four questions
+
+Use one common vocabulary of $V$ retained terms for all $N$ retained
+documents. Let $c_{it}$ be the count of term $t$ in document $i$, and let
+$c_i=(c_{i1},\ldots,c_{iV})$ be its count row. The corresponding relative
+frequencies form the row $p_i$, with
+$p_{it}=c_{it}/\sum_{s=1}^{V}c_{is}$. The denominator counts retained token
+occurrences in document $i$ and is positive after the empty-row checks.
+
+For each term $t$, let $df_t$ be the number of retained documents containing
+it at least once. Its IDF is $\log(N/df_t)$, using the natural logarithm and
+the whole retained corpus, not a separate IDF within each category.
+The **TF-IDF vector for document $i$** is
+
+\[
+w_i=(w_{i1},\ldots,w_{iV}),\qquad
+w_{it}=p_{it}\log\left(\frac{N}{df_t}\right).
+\]
+
+Thus $w_{it}$ is one term's weight, whereas $w_i$ is the entire row of $V$
+weights for one document. In R it is `R_bbc$W[i, ]` (or `R_sms$W[i, ]`).
+These are the proportional-TF weights from Unit 13; $w_i$ has **not yet**
+been normalised to unit Euclidean length.
+
+For a nonzero TF-IDF vector, define the additional normalisation
+
+\[
+u_i=\frac{w_i}{\|w_i\|_2},\qquad
+\|w_i\|_2=\sqrt{\sum_{t=1}^{V}w_{it}^{2}}.
+\]
+
+The row $u_i$ has Euclidean norm one and corresponds to `R_bbc$U[i, ]`.
+If all weights in a row are zero, this normalisation is undefined; the
+preparation helper checks for that case.
+
+| Representation | Distance | What changes count as differences? |
+|:--|:--|:--|
+| Counts $c_i$ | $\|c_i-c_j\|_2$ | Token quantities and composition |
+| Proportions $p_i$ | $\|p_i-p_j\|_2$ | Differences in retained-term shares |
+| Unit TF-IDF $u_i$ | $\|u_i-u_j\|_2$ | Differences in weighted direction |
+| Square-root proportions | $\|\sqrt{p_i}-\sqrt{p_j}\|_2/\sqrt{2}$ | Hellinger differences between profiles |
+
+Each is Euclidean after an explicit transformation. Hellinger lies between zero
+and one; a value of one means disjoint retained supports. A zero distance can
+occur for different texts with identical represented profiles.
+
+```{r distance-matrices}
+bbc_maps <- text_maps(R_bbc)
+distance_summary <- do.call(rbind, lapply(bbc_maps$distances, function(D)
+  c(min = min(D), median = median(D), max = max(D))))
+knitr::kable(distance_summary, digits = 3)
+```
+
+
+Do not compare raw numerical distances across methods as if their units agreed.
+Use common documents and record the feature transformation.
+
+**Why not `scale(C)` by default?** It centres and standardises columns (terms),
+not document lengths. Centring leaves Euclidean row distances unchanged;
+dividing columns by their SD changes term weights. Rare terms may receive large
+weights, and zero-variance columns produce undefined values. Row normalisation
+and column standardisation are different operations.
+
+## Activity B2: Define and inspect the SMS distances
+
+**Your dataset: SMS. Question:** Do the four representations identify the same nearest messages?
+
+Before running R, write a prediction and discuss it with a partner. Then:
+
+1. Calculate all four distance matrices on the same retained SMS rows.
+2. Verify symmetry, zero diagonal and finite entries. Check the Hellinger range.
+3. For one fixed ID, report its three closest neighbours under every method.
+4. Compare count distance with absolute differences in retained token totals.
+   Explain why this descriptive association is not a causal result.
+
+
+```{r activity-b2, eval=FALSE}
+sms_maps <- text_maps(R_sms)
+id <- lab$docs$document_id[1]
+# Validate distances and use nearest_ids() for the same ID each time.
+```
+
+**Record and compare:** save the requested output, explain what it shows in
+two or three sentences, and compare your prediction with a neighbouring group.
+Agree on one limitation. Rotate who writes the code and who checks the result.
+
+
+# Cosine: why the square root matters
+
+For nonzero TF-IDF vectors,
+
+\[
+s_{ij}=\frac{w_i^\top w_j}{\|w_i\|_2\|w_j\|_2}=u_i^\top u_j,
+\qquad d_{ij}=\sqrt{2(1-s_{ij})}=\|u_i-u_j\|_2.
+\]
+
+Here $s_{ij}$ is cosine similarity. For unit vectors $u_i$ and $u_j$,
+
+\[
+\|u_i-u_j\|_2^2
+=\|u_i\|_2^2+\|u_j\|_2^2-2u_i^\top u_j
+=2(1-s_{ij}).
+\]
+
+Therefore $\delta_{ij}=1-s_{ij}$ is **half the squared Euclidean chord
+distance**, whereas $d_{ij}=\sqrt{2(1-s_{ij})}$ is the Euclidean chord
+distance itself. The square root is a geometric distinction, not a cosmetic
+rescaling. Squaring a Euclidean distance can destroy the triangle inequality.
+
+For a distance, that inequality requires the direct comparison between any
+two objects to be no larger than the sum through a third object:
+
+\[
+\delta(A,C)\leq\delta(A,B)+\delta(B,C).
+\]
+
+The frequently used name "cosine distance" for $1-s$ does not guarantee
+this property. It is a nonnegative, symmetric dissimilarity, but it can fail
+the triangle inequality even for nonnegative vectors like TF-IDF profiles.
+The example below uses three unit vectors:
+$A=(1,0)$, $B=(1,1)/\sqrt{2}$ and $C=(0,1)$.
+Their angles are 0, 45 and 90 degrees. For $\delta=1-s$,
+
+\[
+\delta(A,C)=1,\qquad
+\delta(A,B)+\delta(B,C)=2-\sqrt{2}\approx0.586.
+\]
+
+Thus $1>0.586$: the triangle inequality fails. The chord distances on the
+same vectors do satisfy it: the direct distance is $\sqrt{2}\approx1.414$,
+and the two-step sum is $2\sqrt{2-\sqrt{2}}\approx1.531$.
+
+```{r cosine-triangle}
+V <- rbind(A = c(1,0), B = c(1,1)/sqrt(2), C = c(0,1))
+cosine <- tcrossprod(V)
+dissimilarity <- 1 - cosine
+chord <- as.matrix(dist(V))
+c(dissimilarity_AC = dissimilarity[1,3],
+  dissimilarity_AB_plus_BC = dissimilarity[1,2]+dissimilarity[2,3])
+c(chord_AC = chord[1,3], chord_AB_plus_BC = chord[1,2]+chord[2,3])
+stopifnot(dissimilarity[1,3] > dissimilarity[1,2]+dissimilarity[2,3],
+          chord[1,3] <= chord[1,2]+chord[2,3])
+```
+
+
+**Why this matters for classical MDS.** The inputs to `cmdscale()` are
+distances, and the algorithm squares them internally. With the chord input
+it therefore works with $d_{ij}^2=2(1-s_{ij})$. If we supply $1-s_{ij}$
+instead, the squared input becomes $(1-s_{ij})^2=d_{ij}^4/4$:
+that is a different geometry and need not be Euclidean. R may still produce
+a configuration, but substantial negative eigenvalues are then possible.
+
+Both dissimilarities rank original pairs in the same order, because the
+square-root transformation is increasing. Consequently they give the same
+nearest-neighbour ranking before projection, apart from ties. They need not
+give the same MDS approximation. For this unit we use the chord distance,
+which is exactly Euclidean between the normalised TF-IDF rows.
+
+## Activity B3: Check the geometry numerically
+
+**Your dataset: SMS. Question:** Can you verify the cosine/chord identity and expose the triangle-inequality problem?
+
+Before running R, write a prediction and discuss it with a partner. Then:
+
+1. Compute SMS cosine similarity as `tcrossprod(R_sms$U)`.
+2. Compare `sqrt(pmax(2*(1-similarity), 0))` with `as.matrix(dist(R_sms$U))`.
+3. Rebuild the three artificial profiles above and check both triangle inequalities.
+4. Explain why clipping a tiny negative rounding error is different from
+   repairing a genuinely non-Euclidean dissimilarity.
+
+
+```{r activity-b3, eval=FALSE}
+S <- tcrossprod(R_sms$U)
+# Verify the identity and the three-vector example independently.
+```
+
+**Record and compare:** save the requested output, explain what it shows in
+two or three sentences, and compare your prediction with a neighbouring group.
+Agree on one limitation. Rotate who writes the code and who checks the result.
+
+
+# Make a map, then inspect what it loses
+
+For distances $D$, classical MDS eigendecomposes
+$B=-\frac12 JD^{(2)}J$, where $J=I-\mathbf1\mathbf1^\top/N$ and $D^{(2)}$
+contains squared distances. Coordinates along the first two positive axes
+provide a two-dimensional approximation.
+
+The transformations above are Euclidean: substantial negative eigenvalues
+would indicate a coding or input problem. Negligible negative values can be
+numerical. Two dimensions may still retain little of a high-dimensional structure.
+
+```{r bbc-maps, fig.cap="The same MDS coordinates are shown without labels, with topic colours, and with document-length colours. Only the graphical encoding changes; axes retain equal scaling."}
+fit_bbc <- bbc_maps$fits$TFIDF_chord
+stopifnot(identical(rownames(fit_bbc$points), demo$docs$document_id))
+# One row in this plotting table must correspond to the same document in
+# the coordinate matrix and the metadata table.
+map_bbc <- data.frame(
+  document_id = demo$docs$document_id,
+  MDS1 = fit_bbc$points[, 1],
+  MDS2 = fit_bbc$points[, 2],
+  category = demo$docs$category,
+  raw_tokens = demo$docs$raw_tokens
+)
+
+# First draw the coordinates without revealing the topics.
+ggplot(map_bbc, aes(MDS1, MDS2)) +
+  geom_point(alpha = 0.6, size = 1.8) +
+  coord_equal() +
+  labs(x = "Dimension 1", y = "Dimension 2",
+       title = "BBC: topic labels withheld")
+
+# Add categorical colour without refitting the MDS.
+ggplot(map_bbc, aes(MDS1, MDS2, colour = category)) +
+  geom_point(alpha = 0.7, size = 1.8) +
+  coord_equal() +
+  labs(x = "Dimension 1", y = "Dimension 2", colour = "BBC topic",
+       title = "Same coordinates, topic labels added")
+
+# Map a quantitative variable to colour in the same coordinate system.
+ggplot(map_bbc, aes(MDS1, MDS2, colour = raw_tokens)) +
+  geom_point(alpha = 0.7, size = 1.8) +
+  coord_equal() +
+  labs(x = "Dimension 1", y = "Dimension 2",
+       colour = "Baseline tokens",
+       title = "Same coordinates, document length added")
+```
+
+
+```{r bbc-diagnostics, fig.cap="The diagonal represents exact distance reproduction. The cloud below it exposes compression in two dimensions."}
+knitr::kable(bbc_maps$diagnostics, digits = 3, row.names = FALSE)
+D <- bbc_maps$distances$TFIDF_chord
+fit <- bbc_maps$fits$TFIDF_chord
+shepard <- data.frame(original = as.vector(D),
+                      mapped = as.vector(dist(fit$points)))
+ggplot(shepard, aes(original,mapped)) + geom_point(alpha = 0.12, size = 0.5) +
+  geom_abline(slope = 1, intercept = 0, colour = orange) + coord_equal() +
+  labs(x = "Original chord distance", y = "Distance in the 2D map")
+```
+
+
+**Read the plotting code.** The coordinate columns provide the geometry;
+the metadata columns supply colours. Changing `colour = category` to
+`colour = raw_tokens` changes what is displayed, not the fitted coordinates.
+`coord_equal()` makes one unit on either axis have the same physical length.
+Use the same explicit steps for your SMS plots rather than a plotting wrapper.
+
+**Reading the diagnostics.** The first-two-positive-eigenvalue fraction describes
+retained geometric variation, not classification accuracy. Distance correlation
+describes agreement in pairwise patterns, but can be high even with rescaling.
+Relative RMSE compares distance errors with original distances and detects that
+scale mismatch. These diagnostics complement, rather than replace, reading texts.
+
+## What changes when we retain more dimensions?
+
+A two-dimensional display is convenient, but two coordinates need not reproduce
+the full set of document distances well. For the **Euclidean distances used
+here**, retain the first $k$ positive MDS axes and let $z_{i\ell}$ be document
+$i$'s coordinate on axis $\ell$. The reconstructed squared distance is
+
+\[
+\bigl(d_{ij}^{(k)}\bigr)^2
+=\sum_{\ell=1}^{k}(z_{i\ell}-z_{j\ell})^2.
+\]
+
+An extra positive axis adds a nonnegative term. With nested sets of axes,
+apart from numerical precision,
+
+\[
+0\leq d_{ij}^{(k)}\leq d_{ij}^{(k+1)}\leq d_{ij}.
+\]
+
+Thus, on a plot with original distance on the horizontal axis and reconstructed
+distance on the vertical axis, points approach the diagonal **from below** as
+we retain more axes. Once all positive dimensions are retained, Euclidean
+distances are recovered up to numerical precision. Relative distance RMSE
+cannot increase in this nested Euclidean reconstruction, and the retained
+positive-inertia fraction cannot decrease. Distance **correlation**, however,
+is not guaranteed to increase at every step.
+
+There are two important distinctions. First, the distances for a $k$-dimensional
+fit must use **all $k$ coordinate columns**. Displaying just its first two
+coordinates still shows a two-dimensional projection: increasing `k` does not
+by itself improve that two-axis picture. The first two principal-coordinate
+axes are the same up to sign or rotations in tied eigenspaces. Second, the
+argument above is for Euclidean inputs. With substantial negative eigenvalues,
+adding positive axes does not generally guarantee approach to the diagonal
+or repair the original non-Euclidean dissimilarity.
+
+## Activity B4: Audit a map before interpreting groups
+
+**Your dataset: SMS. Question:** Which SMS map is least misleading for your stated comparison?
+
+Before running R, write a prediction and discuss it with a partner. Then:
+
+1. Plot the four maps with equal coordinate scaling. First conceal labels,
+   then add them, and recolour a chosen map by baseline token count.
+2. Report all four diagnostic quantities for each map.
+3. For one method, draw original versus mapped distances and inspect the diagonal.
+4. Inspect the supplied `text_maps()` and `map_diagnostics()` definitions.
+   Copy them into your own script under new names, for example `text_maps_k()`
+   and `map_diagnostics_k()`. Adapt them yourself; leave the shared helper
+   file unchanged. Add an argument for the requested number of dimensions,
+   pass it to `cmdscale()`, and ensure the adapted mapping function calls
+   your adapted diagnostic function.
+5. In your diagnostic copy, replace the hard-coded two-axis inertia numerator
+   and the `positive_inertia_2D` label. Use the actual number of returned
+   coordinate columns and name the quantity accordingly. Compute reconstructed
+   distances from all those columns, not just columns 1 and 2.
+6. For TF-IDF chord distance, compare requested dimensions such as
+   2, 3, 5, 10, 20 and 50, keeping document IDs, vocabulary, original distances
+   and pair ordering fixed. Respect `k <= N - 1` and the number of positive
+   eigenvalues above a stated numerical tolerance. Report requested and
+   returned dimensions. If feasible, also try the full positive rank.
+7. Make original-versus-reconstructed distance plots for these fits, with
+   common axis limits, equal scaling and a diagonal reference line. Record
+   retained positive inertia, negative-inertia fraction, distance correlation
+   and relative RMSE. Do the points approach the diagonal as predicted?
+   Which quantities should change monotonically, and which need not? Explain
+   why the negative-eigenvalue diagnostic should stay fixed for the same input.
+8. Compare a plot of only the first two axes of a higher-dimensional fit with
+   the original two-axis map. Explain why this differs from using all extracted
+   dimensions to reconstruct pairwise distances. State one conclusion the
+   maps support and one they do not; do not choose a method merely because
+   ham/spam labels separate most clearly.
+
+
+```{r activity-b4, eval=FALSE}
+sms_maps <- text_maps(R_sms)
+# Build a plotting data.frame from each fit's points and lab$docs.
+# Draw ggplot() + geom_point() + coord_equal() explicitly, as in the BBC example.
+
+# Print the current function definitions, then make and edit your own copies.
+text_maps
+map_diagnostics
+k_values <- c(2, 3, 5, 10, 20, 50)
+# Add your text_maps_k() and map_diagnostics_k() implementations here.
+# Check valid dimensions and compare fits without changing the original D.
+# Use dist(fit_k$points) with all returned columns for the distance plots.
+```
+
+**Record and compare:** save the requested output, explain what it shows in
+two or three sentences, and compare your prediction with a neighbouring group.
+Agree on one limitation. Rotate who writes the code and who checks the result.
+
+
+# Return to the original texts
+
+A nearest neighbour in the **original** distance matrix is not necessarily the
+nearest neighbour in two dimensions. We can check both instead of guessing from
+the picture. Read a neighbouring pair and a distant pair before assigning topics.
+
+```{r neighbours}
+id <- demo$docs$document_id[1]
+original_neighbours <- nearest_ids(bbc_maps$distances$TFIDF_chord, id)
+map_neighbours <- nearest_ids(dist(bbc_maps$fits$TFIDF_chord$points), id)
+original_neighbours
+map_neighbours
+```
+
+
+# Change one choice: representation versus vocabulary
+
+We want to distinguish two questions: does a neighbourhood change because we
+change **how words are weighted**, or because we change **which words are
+included**? Change one choice at a time:
+
+| Question | Keep fixed | Change |
+|---|---|---|
+| Representation: TF-IDF chord versus Hellinger | The documents, vocabulary and count matrix | The transformation of each count row and its distance |
+| Vocabulary: `min_df=2` versus `min_df=5` | The documents and the distance method (use TF-IDF chord) | The set of retained terms |
+
+For the first comparison, start with the same baseline matrix `R_sms$C`.
+Its unit TF-IDF rows (`R_sms$U`) and square-root proportion rows (`R_sms$H`)
+describe exactly the same messages using exactly the same terms. Differences
+in their distances therefore come from the representation.
+
+The second comparison needs an extra step. `min_df` counts **documents
+containing a term**, not its total occurrences. A threshold of 5 excludes
+words that occur in only 2, 3 or 4 messages, even though a threshold of 2
+retains them. A message containing only such words has a nonzero row at
+`min_df=2`, but an all-zero row at `min_df=5`. It cannot be normalised under
+the second vocabulary. Comparing the two outputs directly would then change
+both the vocabulary and the set of messages.
+
+Use the following sequence to compare vocabularies on the same documents:
+
+1. Build the two count matrices from the **same original SMS token lists**,
+   using `make_dtm()` with thresholds 2 and 5. This defines the two vocabularies
+   before any messages are excluded.
+2. In each matrix, find the IDs of rows with positive totals. Keep only IDs
+   present in **both** lists (`intersect()`), and subset both matrices to those
+   IDs in the **same order**. These are the messages that can be represented
+   under either vocabulary.
+3. Remove any columns whose totals are now zero: their terms occur only in
+   excluded messages. Otherwise keep the two vocabularies selected in step 1;
+   do not apply the document-frequency thresholds again on the smaller corpus.
+4. Call `text_representation()` separately on the two resulting count matrices.
+   This recomputes proportions and IDF after subsetting. In both analyses,
+   $N$ now counts the same retained messages and each retained term's $df_t$
+   is counted on those same messages. Do not reuse the earlier TF-IDF weights.
+5. Compare TF-IDF chord distances and neighbours for the same selected message
+   ID. Report how many of the original SMS are excluded, and how many terms
+   remain in each matrix.
+
+The two final matrices have the same rows but can have different columns.
+Their distance matrices refer to the same message pairs, so changes in those
+distances can be attributed to the vocabulary choice and its resulting weights.
+This conclusion concerns the common retained messages; it does not describe
+the messages that had to be excluded.
+
+## Activity B6: Run a controlled sensitivity comparison
+
+**Your dataset: SMS. Question:** Are a selected message neighbourhood and your main interpretation stable?
+
+Before running R, write a prediction and discuss it with a partner. Then:
+
+1. Compare Hellinger and TF-IDF chord using the same baseline count matrix.
+   Compare original distances and the overlap of three-neighbour sets for a
+   fixed ID that is also retained in the vocabulary comparison below.
+2. Follow the five steps above to compare `min_df=2` with `min_df=5`, using
+   TF-IDF chord for both. In R, check that the final matrices have identical
+   row IDs in identical order and no zero rows or columns.
+3. Report excluded IDs, the number of retained messages and terms, diagnostics,
+   one stable finding and one changed finding. Compare distances or
+   neighbourhoods, not unaligned map coordinates.
+
+
+```{r activity-b6, eval=FALSE}
+# Vocabulary comparison: use the same cleaned tokens from all original SMS.
+# Build C2 and C5 with make_dtm() and thresholds 2 and 5.
+# Find IDs with positive row totals in each matrix; take their intersection.
+# Subset both matrices to these IDs in the same order, then drop zero columns.
+# Check row IDs and positive row/column totals before recomputing representations.
+# Use text_representation() on each matrix; compare dist() of their U rows.
+# Keep the selected message ID fixed across all comparisons.
+```
+
+**Record and compare:** save the requested output, explain what it shows in
+two or three sentences, and compare your prediction with a neighbouring group.
+Agree on one limitation. Rotate who writes the code and who checks the result.
+
+
+# Optional directions beyond the core
+
+Presence/absence features with Jaccard distance discard frequency. Square-root
+Jensen-Shannon divergence gives another distance between probability profiles;
+KL divergence is asymmetric and can be infinite, so it is not a default MDS
+distance. Fisher-Rao's spherical geometry connects to square-root profiles,
+but is not needed for the exercises. These are alternatives to investigate,
+not additional settings to search until known labels separate.
+
+# Check your understanding
+
+**Q1.** Does column-standardising the DTM normalise document length?
+
+**Q2.** Why is $1-\cos$ not the distance used for the main classical MDS example?
+
+**Q3.** Can a map with no negative eigenvalues still be a poor 2D representation?
+
+# Take-home messages
+
+- A document is represented by a row vector on a shared vocabulary.
+- Normalisation and term weighting define the meaning of similarity.
+- TF-IDF chord and Hellinger distances are Euclidean after explicit transformations.
+- Equal aspect ratio, eigenvalues and distance-reproduction checks are essential.
+- For nested Euclidean MDS axes, retaining more dimensions improves distance
+  reconstruction; a plot of only the first two coordinates still omits those
+  extra dimensions. Adapt dimensionality-dependent diagnostics accordingly.
+- Read original texts before translating lexical geometry into a content claim.
+- Stability concerns distances and substantive descriptions, not axis signs or colours.
+
+# Sources and further reading
+
+- [BBC dataset and attribution](https://github.com/derekgreene/bbc-datasets).
+  Greene and Cunningham (2006), ICML. Original article copyright remains BBC;
+  the distributor specifies non-commercial and research use.
+- [SMS Spam Collection](https://archive.ics.uci.edu/dataset/228/sms+spam+collection).
+  Almeida and Hidalgo (2011), UCI, DOI 10.24432/C5CC84; CC BY 4.0.
+- Silge and Robinson, [Text Mining with R](https://www.tidytextmining.com/):
+  word frequencies, TF-IDF and n-grams.
+- R documentation: [classical MDS](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/cmdscale.html).
+
+See `data/text_corpora_sources.txt` and `data/text_corpora_manifest.json` for
+selection, deduplication, source identifiers, seeds and file hashes. The supplied
+CSVs are fixed classroom inputs. Both are balanced teaching subsets, not
+estimates of real category prevalence. No download occurs while knitting.
+
+# Reproducibility information
+
+The worked examples below are executed when this document is knitted.
+Activity starter chunks are intentionally unevaluated, and the function
+adaptations in B4 are left for students to implement:
+copy them to your own script or enable them after completing the instructions.
+The following records the versions used for this rendering.
+
+```{r session-info}
+sessionInfo()
+```
+
+_________________________________
+
+> **Note on AI assistance**
+>
+> These teaching materials were prepared with assistance from
+> ChatGPT (OpenAI) in drafting explanations, developing examples,
+> and generating R code. The author retains responsibility
+> for the final content.

@@ -110,6 +110,22 @@
           "source": "12_student_activity5_mixed_distances.Rmd",
           "html": "12_student_activity5_mixed_distances.html",
           "pdf": "12_student_activity5_mixed_distances.pdf"
+        },
+        {
+          "id": "13",
+          "title": "Text as Data: Words, Weights and Context",
+          "description": "Explore tokens, TF-IDF and word networks, comparing BBC article categories and SMS labels.",
+          "source": "13_text_words_weights_context.Rmd",
+          "html": "13_text_words_weights_context.html",
+          "pdf": "13_text_words_weights_context.pdf"
+        },
+        {
+          "id": "14",
+          "title": "Mapping Documents: Distances and MDS",
+          "description": "Compare text representations and distances, audit MDS maps across dimensions, and assess vocabulary sensitivity using BBC articles and SMS.",
+          "source": "14_text_distances_mds.Rmd",
+          "html": "14_text_distances_mds.html",
+          "pdf": "14_text_distances_mds.pdf"
         }
       ]
     },
@@ -191,6 +207,16 @@
       "path": "data/customer_profiles.csv",
       "title": "Mixed customer profiles",
       "description": "Activity 5: synthetic anonymous profiles with numeric, ordinal, nominal and binary variables for Gower distance."
+    },
+    {
+      "path": "data/bbc_articles_250.csv",
+      "title": "BBC articles",
+      "description": "Units 13-14: 250 real articles, balanced across five topics, for text weighting, word networks and document maps."
+    },
+    {
+      "path": "data/sms_messages_240.csv",
+      "title": "SMS messages",
+      "description": "Units 13-14 activities: 240 real messages, balanced between ham and spam, for text analysis and document maps."
     }
   ]
 }

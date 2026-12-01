@@ -291,7 +291,7 @@ two or three sentences, and compare your prediction with a neighbouring group.
 Agree on one limitation. Rotate who writes the code and who checks the result.
 
 
-# Frequent and distinctive are different questions
+# Frequent and distinctive are different questions: TF-IDF value
 
 Work with **one corpus at a time**, after choosing its stopwords and retained
 vocabulary and excluding documents that have no retained terms. Before using
@@ -359,7 +359,7 @@ set for all representations. `prepare_text()` performs this check and stops on
 zero TF-IDF norms rather than inventing values.
 
 ```{r weights, fig.cap="Article-level TF-IDF: a high bar means distinctive within this retained BBC corpus, not universally important."}
-demo <- prepare_text(bbc)
+demo <- prepare_text(bbc,min_df = 6)
 lab <- prepare_text(sms)
 demo$removed
 lab$removed
